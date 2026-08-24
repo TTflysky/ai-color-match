@@ -11,7 +11,9 @@ const state = {
   protectHighlights: true,
   protectShadows: true,
   colorOnly: false,
-  transform: { gain: [1.06, 0.94, 0.82], offset: [7, 4, 2], lumaDelta: 0.04, temperature: 18 },
+  splitPosition: 50,
+  renderQueued: false,
+  transform: { gain: [1.06, 0.94, 0.82], offset: [7, 4, 2], lumaDelta: 0.04, temperature: 18, curves: null },
 };
 
 const canvases = { source: $("#sourceCanvas"), target: $("#targetCanvas"), result: $("#resultCanvas") };
@@ -99,8 +101,24 @@ function analyzePair() {
   const gain = sourceMean.map((value, i) => Math.max(.6, Math.min(1.55, targetMean[i] / Math.max(1, value))));
   const offset = targetMean.map((value, i) => Math.max(-32, Math.min(32, (value - sourceMean[i]) * .28)));
   const temperature = Math.round(((targetMean[0] - targetMean[2]) - (sourceMean[0] - sourceMean[2])) / 3);
-  state.transform = { gain, offset, lumaDelta: (targetLuma - sourceLuma) / 255, temperature };
+  const curves = [0, 1, 2].map((channel) => {
+    const sums = Array.from({ length: 16 }, () => ({ total: 0, count: 0 }));
+    for (let i = 0; i < sourceData.length; i += 4) {
+      const sourceValue = sourceData[i + channel]; const targetValue = targetData[i + channel];
+      const bin = Math.min(15, Math.floor(sourceValue / 256 * 16)); sums[bin].total += targetValue; sums[bin].count += 1;
+    }
+    const values = sums.map((item, index) => item.count ? item.total / item.count : index / 15 * 255);
+    for (let index = 1; index < values.length; index += 1) if (!sums[index].count) values[index] = values[index - 1];
+    return [0, ...values, 255];
+  });
+  state.transform = { gain, offset, lumaDelta: (targetLuma - sourceLuma) / 255, temperature, curves };
   updateInsights(); renderResult();
+}
+
+function curveSample(curve, value) {
+  const position = Math.max(0, Math.min(1, value / 255)) * (curve.length - 1);
+  const lower = Math.floor(position); const upper = Math.min(curve.length - 1, lower + 1); const fraction = position - lower;
+  return curve[lower] + (curve[upper] - curve[lower]) * fraction;
 }
 
 function applyPixel(r, g, b) {
@@ -108,9 +126,11 @@ function applyPixel(r, g, b) {
   const colorOnly = state.colorOnly;
   const exposure = colorOnly ? 0 : state.exposure / 100;
   const brightness = Math.pow(2, exposure);
-  let rr = r * (1 + (gain[0] - 1) * intensity) + offset[0] * intensity;
-  let gg = g * (1 + (gain[1] - 1) * intensity) + offset[1] * intensity;
-  let bb = b * (1 + (gain[2] - 1) * intensity) + offset[2] * intensity;
+  const curve = state.transform.curves;
+  const mapped = curve ? [curveSample(curve[0], r), curveSample(curve[1], g), curveSample(curve[2], b)] : [r * gain[0] + offset[0], g * gain[1] + offset[1], b * gain[2] + offset[2]];
+  let rr = r + (mapped[0] - r) * intensity;
+  let gg = g + (mapped[1] - g) * intensity;
+  let bb = b + (mapped[2] - b) * intensity;
   const luma = rr * .2126 + gg * .7152 + bb * .0722;
   const chromaWeight = state.protectHighlights && luma > 226 ? .35 : state.protectShadows && luma < 28 ? .35 : 1;
   rr = r + (rr - r) * chromaWeight; gg = g + (gg - g) * chromaWeight; bb = b + (bb - b) * chromaWeight;
@@ -123,14 +143,14 @@ function applyPixel(r, g, b) {
 }
 
 function renderResult() {
-  const processWidth = 640; const processHeight = Math.max(1, Math.round(processWidth / (state.source.image.width / state.source.image.height)));
+  const processWidth = 320; const processHeight = Math.max(1, Math.round(processWidth / (state.source.image.width / state.source.image.height)));
   const sourceCanvas = document.createElement("canvas"); sourceCanvas.width = processWidth; sourceCanvas.height = processHeight; const sourceCtx = sourceCanvas.getContext("2d"); drawContained(sourceCtx, state.source.image, processWidth, processHeight);
   const sourceData = sourceCtx.getImageData(0, 0, sourceCanvas.width, sourceCanvas.height); const processedCanvas = document.createElement("canvas"); processedCanvas.width = processWidth; processedCanvas.height = processHeight; const processedCtx = processedCanvas.getContext("2d");
   const sourceDataArray = sourceData.data;
   const processedData = processedCtx.createImageData(processWidth, processHeight);
   for (let y = 0; y < processHeight; y += 1) for (let x = 0; x < processWidth; x += 1) { const si = (y * processWidth + x) * 4; const [r, g, b] = applyPixel(sourceDataArray[si], sourceDataArray[si + 1], sourceDataArray[si + 2]); processedData.data[si] = r; processedData.data[si + 1] = g; processedData.data[si + 2] = b; processedData.data[si + 3] = 255; }
   processedCtx.putImageData(processedData, 0, 0);
-  const resultCanvas = canvases.result; const rect = resultCanvas.parentElement.getBoundingClientRect(); resultCanvas.width = Math.max(1, Math.round(rect.width * devicePixelRatio)); resultCanvas.height = Math.max(1, Math.round(rect.height * devicePixelRatio)); $("#resultSize").textContent = `预览 ${Math.round(rect.width)} × ${Math.round(rect.height)}`; const resultCtx = contexts.result; resultCtx.setTransform(1, 0, 0, 1, 0, 0); drawContained(resultCtx, processedCanvas, resultCanvas.width, resultCanvas.height); updateResultView(); pulseUpdated();
+  const resultCanvas = canvases.result; const rect = resultCanvas.parentElement.getBoundingClientRect(); resultCanvas.width = Math.max(1, Math.round(rect.width * devicePixelRatio)); resultCanvas.height = Math.max(1, Math.round(rect.height * devicePixelRatio)); resultCanvas.parentElement.style.setProperty("--media-ratio", `${state.source.image.width / state.source.image.height}`); $("#resultSize").textContent = `预览 ${Math.round(rect.width)} × ${Math.round(rect.height)}`; const resultCtx = contexts.result; resultCtx.setTransform(1, 0, 0, 1, 0, 0); drawContained(resultCtx, processedCanvas, resultCanvas.width, resultCanvas.height); updateResultView(); pulseUpdated();
 }
 
 function updateResultView() {
@@ -138,7 +158,28 @@ function updateResultView() {
   stage.dataset.view = state.view; line.hidden = state.view !== "split";
   if (state.view === "original") { resultCanvas.style.opacity = "0"; } else { resultCanvas.style.opacity = "1"; }
   if (!stage.querySelector("#resultMirror")) { const mirror = document.createElement("canvas"); mirror.id = "resultMirror"; mirror.setAttribute("aria-hidden", "true"); mirror.style.cssText = "position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;opacity:0"; stage.appendChild(mirror); }
-  const mirror = $("#resultMirror"); const mirrorCtx = mirror.getContext("2d"); mirror.width = resultCanvas.width; mirror.height = resultCanvas.height; drawContained(mirrorCtx, state.source.image, mirror.width, mirror.height); mirror.style.opacity = state.view === "original" || state.view === "split" ? "1" : "0"; mirror.style.clipPath = state.view === "split" ? "inset(0 50% 0 0)" : "inset(0 0 0 0)"; line.style.display = state.view === "split" ? "block" : "none";
+  const mirror = $("#resultMirror"); const mirrorCtx = mirror.getContext("2d"); mirror.width = resultCanvas.width; mirror.height = resultCanvas.height; drawContained(mirrorCtx, state.source.image, mirror.width, mirror.height); mirror.style.opacity = state.view === "original" || state.view === "split" ? "1" : "0"; mirror.style.clipPath = `inset(0 ${100 - state.splitPosition}% 0 0)`; line.style.display = state.view === "split" ? "block" : "none"; line.style.left = `${state.splitPosition}%`; line.setAttribute("aria-valuenow", String(Math.round(state.splitPosition)));
+}
+
+function scheduleRender() {
+  if (state.renderQueued) return;
+  state.renderQueued = true;
+  requestAnimationFrame(() => { state.renderQueued = false; renderResult(); });
+}
+
+function setSplitPosition(clientX) {
+  const stage = $("#resultStage"); const rect = stage.getBoundingClientRect();
+  state.splitPosition = Math.max(2, Math.min(98, (clientX - rect.left) / rect.width * 100));
+  updateResultView();
+}
+
+function setupSplitDrag() {
+  const line = $("#splitLine"); const stage = $("#resultStage");
+  line.addEventListener("pointerdown", (event) => { if (state.view !== "split") return; line.setPointerCapture(event.pointerId); line.classList.add("is-dragging"); setSplitPosition(event.clientX); });
+  line.addEventListener("pointermove", (event) => { if (line.hasPointerCapture(event.pointerId)) setSplitPosition(event.clientX); });
+  line.addEventListener("pointerup", (event) => { if (line.hasPointerCapture(event.pointerId)) line.releasePointerCapture(event.pointerId); line.classList.remove("is-dragging"); });
+  line.addEventListener("keydown", (event) => { if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return; event.preventDefault(); state.splitPosition = Math.max(2, Math.min(98, state.splitPosition + (event.key === "ArrowRight" ? 2 : -2))); updateResultView(); });
+  stage.addEventListener("pointerdown", (event) => { if (state.view === "split" && event.target !== line && !line.contains(event.target)) setSplitPosition(event.clientX); });
 }
 
 function pulseUpdated() { const badge = $("#processingBadge"); badge.classList.remove("visible"); requestAnimationFrame(() => badge.classList.add("visible")); clearTimeout(pulseUpdated.timer); pulseUpdated.timer = setTimeout(() => badge.classList.remove("visible"), 1100); }
@@ -158,6 +199,6 @@ function reset() { state.source.image = makeSample(1000, 660, "source"); state.t
 
 function setupUpload(side) { const input = $(`#${side}Input`); $(`[data-upload="${side}"]`).addEventListener("click", () => input.click()); input.addEventListener("change", () => loadImage(side, input.files[0])); const zone = $(`[data-drop-zone="${side}"]`); ["dragenter", "dragover"].forEach((eventName) => zone.addEventListener(eventName, (event) => { event.preventDefault(); zone.classList.add("is-dragging"); })); ["dragleave", "drop"].forEach((eventName) => zone.addEventListener(eventName, (event) => { event.preventDefault(); zone.classList.remove("is-dragging"); })); zone.addEventListener("drop", (event) => loadImage(side, event.dataTransfer.files[0])); }
 
-function wireControls() { $("#intensity").addEventListener("input", (event) => { state.intensity = Number(event.target.value); $("#intensityValue").textContent = `${state.intensity}%`; renderResult(); }); $("#exposure").addEventListener("input", (event) => { state.exposure = Number(event.target.value); $("#exposureValue").textContent = state.exposure > 0 ? `+${state.exposure}` : state.exposure; renderResult(); }); $("#saturation").addEventListener("input", (event) => { state.saturation = Number(event.target.value); $("#saturationValue").textContent = state.saturation > 0 ? `+${state.saturation}` : state.saturation; updateInsights(); renderResult(); }); ["protectSkin", "protectHighlights", "protectShadows", "colorOnly"].forEach((id) => $(`#${id}`).addEventListener("change", (event) => { state[id] = event.target.checked; updateInsights(); renderResult(); })); document.querySelectorAll("[data-view]").forEach((button) => button.addEventListener("click", () => { state.view = button.dataset.view; document.querySelectorAll("[data-view]").forEach((item) => item.classList.toggle("active", item === button)); updateResultView(); })); $("#exportButton").addEventListener("click", exportCube); $("#resetButton").addEventListener("click", reset); }
+function wireControls() { $("#intensity").addEventListener("input", (event) => { state.intensity = Number(event.target.value); $("#intensityValue").textContent = `${state.intensity}%`; scheduleRender(); }); $("#exposure").addEventListener("input", (event) => { state.exposure = Number(event.target.value); $("#exposureValue").textContent = state.exposure > 0 ? `+${state.exposure}` : state.exposure; scheduleRender(); }); $("#saturation").addEventListener("input", (event) => { state.saturation = Number(event.target.value); $("#saturationValue").textContent = state.saturation > 0 ? `+${state.saturation}` : state.saturation; updateInsights(); scheduleRender(); }); ["protectSkin", "protectHighlights", "protectShadows", "colorOnly"].forEach((id) => $(`#${id}`).addEventListener("change", (event) => { state[id] = event.target.checked; updateInsights(); scheduleRender(); })); document.querySelectorAll("[data-view]").forEach((button) => button.addEventListener("click", () => { state.view = button.dataset.view; document.querySelectorAll("[data-view]").forEach((item) => item.classList.toggle("active", item === button)); updateResultView(); })); $("#exportButton").addEventListener("click", exportCube); $("#resetButton").addEventListener("click", reset); }
 
-setupUpload("source"); setupUpload("target"); wireControls(); window.addEventListener("resize", () => { if (state.source.image) { drawSourceCanvas("source", state.source.image); drawSourceCanvas("target", state.target.image); renderResult(); } }); reset();
+setupUpload("source"); setupUpload("target"); wireControls(); setupSplitDrag(); window.addEventListener("resize", () => { if (state.source.image) { drawSourceCanvas("source", state.source.image); drawSourceCanvas("target", state.target.image); scheduleRender(); } }); reset();
