@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#11161b" />
+    <title>AI追色 · 追色工作台</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="topbar">
+        <a class="brand" href="./" aria-label="AI追色工作台">
+          <span class="brand-mark" aria-hidden="true">◒</span>
+          <span>AI追色</span>
+          <span class="brand-divider" aria-hidden="true"></span>
+          <span class="brand-section">追色工作台</span>
+        </a>
+        <div class="top-actions">
+          <button class="icon-button" id="resetButton" type="button" title="恢复示例状态" aria-label="恢复示例状态">↺</button>
+          <button class="primary-button" id="exportButton" type="button"><span aria-hidden="true">⇩</span> 导出 LUT</button>
+        </div>
+      </header>
+
+      <section class="workspace" aria-label="追色工作台">
+        <div class="workspace-heading">
+          <div>
+            <p class="eyebrow">PAIR MATCH / MVP</p>
+            <h1>把左图调成右图的颜色关系</h1>
+          </div>
+          <div class="status-pill" id="statusPill"><span class="status-dot"></span><span id="statusText">示例已就绪</span></div>
+        </div>
+
+        <div class="image-grid">
+          <article class="image-card" data-side="source">
+            <div class="card-heading">
+              <div><span class="step-number">01</span><h2>原图</h2></div>
+              <button class="quiet-button" type="button" data-upload="source"><span aria-hidden="true">＋</span> 替换</button>
+            </div>
+            <div class="canvas-wrap drop-zone" data-drop-zone="source">
+              <canvas id="sourceCanvas" aria-label="原图预览"></canvas>
+              <div class="drop-hint"><span class="drop-icon" aria-hidden="true">↥</span><span>拖入图片</span></div>
+              <input id="sourceInput" type="file" accept="image/*" hidden />
+            </div>
+            <div class="image-meta"><span id="sourceName">示例：原始照片</span><span id="sourceInfo">—</span></div>
+          </article>
+
+          <div class="arrow-bridge" aria-hidden="true"><span>→</span><small>颜色映射</small></div>
+
+          <article class="image-card" data-side="target">
+            <div class="card-heading">
+              <div><span class="step-number">02</span><h2>目标风格</h2></div>
+              <button class="quiet-button" type="button" data-upload="target"><span aria-hidden="true">＋</span> 替换</button>
+            </div>
+            <div class="canvas-wrap drop-zone" data-drop-zone="target">
+              <canvas id="targetCanvas" aria-label="目标风格预览"></canvas>
+              <div class="drop-hint"><span class="drop-icon" aria-hidden="true">↥</span><span>拖入图片</span></div>
+              <input id="targetInput" type="file" accept="image/*" hidden />
+            </div>
+            <div class="image-meta"><span id="targetName">示例：电影暖色</span><span id="targetInfo">—</span></div>
+          </article>
+        </div>
+
+        <article class="result-card">
+          <div class="result-heading">
+            <div><span class="step-number result-step">03</span><h2>追色结果</h2></div>
+            <div class="compare-toggle" role="group" aria-label="结果预览模式">
+              <button class="toggle-button active" type="button" data-view="result">结果</button>
+              <button class="toggle-button" type="button" data-view="split">分割</button>
+              <button class="toggle-button" type="button" data-view="original">原图</button>
+            </div>
+          </div>
+          <div class="result-stage" id="resultStage">
+            <canvas id="resultCanvas" aria-label="追色结果预览"></canvas>
+            <div class="split-line" id="splitLine" aria-hidden="true"><span></span></div>
+            <div class="processing-badge" id="processingBadge"><span class="pulse-dot"></span> 已更新</div>
+          </div>
+          <div class="result-foot"><span id="resultSummary">平均色差 12.4 · 保护肤色和高光</span><span id="resultSize">—</span></div>
+        </article>
+
+        <section class="control-layout" aria-label="追色参数">
+          <div class="controls-panel">
+            <div class="panel-heading"><div><p class="eyebrow">TUNING</p><h2>追色参数</h2></div><span class="panel-note">实时预览</span></div>
+            <div class="control-row featured-control">
+              <div class="control-label"><span>追色强度</span><output id="intensityValue">82%</output></div>
+              <input id="intensity" type="range" min="0" max="100" value="82" />
+              <div class="range-scale"><span>原图</span><span>目标风格</span></div>
+            </div>
+            <div class="control-grid">
+              <label class="control-row"><span class="control-label"><span>明暗影响</span><output id="exposureValue">0</output></span><input id="exposure" type="range" min="-20" max="20" value="0" /></label>
+              <label class="control-row"><span class="control-label"><span>饱和度</span><output id="saturationValue">+6</output></span><input id="saturation" type="range" min="-30" max="30" value="6" /></label>
+            </div>
+            <div class="divider"></div>
+            <div class="switch-grid">
+              <label class="switch-row"><span><span class="swatch skin"></span>肤色保护</span><input id="protectSkin" type="checkbox" checked /><span class="switch-ui"></span></label>
+              <label class="switch-row"><span><span class="swatch highlight"></span>高光保护</span><input id="protectHighlights" type="checkbox" checked /><span class="switch-ui"></span></label>
+              <label class="switch-row"><span><span class="swatch shadow"></span>阴影保护</span><input id="protectShadows" type="checkbox" checked /><span class="switch-ui"></span></label>
+              <label class="switch-row"><span><span class="swatch neutral"></span>仅处理颜色</span><input id="colorOnly" type="checkbox" /><span class="switch-ui"></span></label>
+            </div>
+          </div>
+
+          <aside class="insight-panel">
+            <div class="panel-heading"><div><p class="eyebrow">ANALYSIS</p><h2>颜色分析</h2></div><span class="analysis-badge">MVP</span></div>
+            <div class="metric-list">
+              <div class="metric"><span>亮度关系</span><strong id="lumaMetric">中间调提亮</strong><span class="metric-bar"><i id="lumaBar"></i></span></div>
+              <div class="metric"><span>色温偏移</span><strong id="tempMetric">暖 +18</strong><span class="metric-bar"><i id="tempBar"></i></span></div>
+              <div class="metric"><span>饱和度变化</span><strong id="satMetric">降低 6%</strong><span class="metric-bar"><i id="satBar"></i></span></div>
+            </div>
+            <div class="histogram" aria-label="颜色分布直方图"><div class="hist-grid"></div><div class="bars" id="histogramBars"></div></div>
+            <p class="insight-foot" id="insightFoot">建议：保持高光保护，避免暖色溢出。</p>
+          </aside>
+        </section>
+      </section>
+
+      <footer class="footer"><span>本地处理 · 图片不会上传</span><span>AI追色 Demo 0.1</span></footer>
+    </main>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script src="./app.js" defer></script>
+  </body>
+</html>

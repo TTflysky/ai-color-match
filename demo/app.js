@@ -1,0 +1,163 @@
+const $ = (selector) => document.querySelector(selector);
+
+const state = {
+  source: { image: null, name: "示例：原始照片" },
+  target: { image: null, name: "示例：电影暖色" },
+  view: "result",
+  intensity: 82,
+  exposure: 0,
+  saturation: 6,
+  protectSkin: true,
+  protectHighlights: true,
+  protectShadows: true,
+  colorOnly: false,
+  transform: { gain: [1.06, 0.94, 0.82], offset: [7, 4, 2], lumaDelta: 0.04, temperature: 18 },
+};
+
+const canvases = { source: $("#sourceCanvas"), target: $("#targetCanvas"), result: $("#resultCanvas") };
+const contexts = Object.fromEntries(Object.entries(canvases).map(([key, canvas]) => [key, canvas.getContext("2d", { willReadFrequently: true })]));
+
+function makeSample(width = 1000, height = 660, variant = "source") {
+  const canvas = document.createElement("canvas");
+  canvas.width = width; canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  const image = ctx.createImageData(width, height);
+  const data = image.data;
+  const warm = variant === "target";
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const t = y / height;
+      const horizon = Math.max(0, 1 - Math.abs(y / height - 0.53) * 3.2);
+      const grain = Math.sin(x * 0.071 + y * 0.023) * 2.1;
+      let r = 24 + 33 * (1 - t) + 25 * horizon + grain;
+      let g = 31 + 34 * (1 - t) + 27 * horizon + grain;
+      let b = 36 + 40 * (1 - t) + 30 * horizon + grain;
+      if (warm) { r += 25; g += 8; b -= 8; }
+      const dx = (x - width * 0.58) / (width * 0.23), dy = (y - height * 0.49) / (height * 0.37);
+      const person = dx * dx + dy * dy < 1;
+      if (person) { r = warm ? 188 + grain : 143 + grain; g = warm ? 112 + grain : 87 + grain; b = warm ? 75 + grain : 67 + grain; }
+      const sun = ((x - width * 0.21) / (width * 0.11)) ** 2 + ((y - height * 0.2) / (height * 0.11)) ** 2 < 1;
+      if (sun) { r = warm ? 246 : 220; g = warm ? 180 : 166; b = warm ? 104 : 127; }
+      const ground = y > height * 0.68;
+      if (ground) { r *= warm ? 1.12 : .86; g *= warm ? .82 : .94; b *= warm ? .64 : .9; }
+      const index = (y * width + x) * 4;
+      data[index] = Math.max(0, Math.min(255, r)); data[index + 1] = Math.max(0, Math.min(255, g)); data[index + 2] = Math.max(0, Math.min(255, b)); data[index + 3] = 255;
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  return canvas;
+}
+
+function drawSourceCanvas(canvasKey, image) {
+  const canvas = canvases[canvasKey]; const ctx = contexts[canvasKey];
+  const rect = canvas.parentElement.getBoundingClientRect();
+  const ratio = image.width / image.height; const targetRatio = rect.width / rect.height;
+  canvas.width = Math.max(1, Math.round(rect.width * devicePixelRatio)); canvas.height = Math.max(1, Math.round(rect.height * devicePixelRatio));
+  ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0); ctx.clearRect(0, 0, rect.width, rect.height);
+  let drawWidth = rect.width, drawHeight = rect.width / ratio;
+  if (drawHeight < rect.height) { drawHeight = rect.height; drawWidth = rect.height * ratio; }
+  ctx.drawImage(image, (rect.width - drawWidth) / 2, (rect.height - drawHeight) / 2, drawWidth, drawHeight);
+  canvas.classList.remove("is-empty");
+}
+
+function drawContained(ctx, image, width, height) {
+  const ratio = image.width / image.height;
+  let drawWidth = width;
+  let drawHeight = width / ratio;
+  if (drawHeight > height) { drawHeight = height; drawWidth = height * ratio; }
+  ctx.clearRect(0, 0, width, height);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(image, (width - drawWidth) / 2, (height - drawHeight) / 2, drawWidth, drawHeight);
+}
+
+function sourceImageFromCanvas(canvas) {
+  const image = new Image(); image.src = canvas.toDataURL("image/png"); return image;
+}
+
+function updateMeta(side, image) {
+  const name = side === "source" ? $("#sourceName") : $("#targetName");
+  const info = side === "source" ? $("#sourceInfo") : $("#targetInfo");
+  name.textContent = state[side].name; info.textContent = `${image.width} × ${image.height}`;
+}
+
+function imageToData(image, width = 96, height = 64) {
+  const canvas = document.createElement("canvas"); canvas.width = width; canvas.height = height;
+  const ctx = canvas.getContext("2d"); ctx.drawImage(image, 0, 0, width, height); return ctx.getImageData(0, 0, width, height).data;
+}
+
+function analyzePair() {
+  const sourceData = imageToData(state.source.image); const targetData = imageToData(state.target.image);
+  const sourceMean = [0, 0, 0]; const targetMean = [0, 0, 0]; let sourceLuma = 0; let targetLuma = 0;
+  for (let i = 0; i < sourceData.length; i += 4) {
+    sourceMean[0] += sourceData[i]; sourceMean[1] += sourceData[i + 1]; sourceMean[2] += sourceData[i + 2];
+    targetMean[0] += targetData[i]; targetMean[1] += targetData[i + 1]; targetMean[2] += targetData[i + 2];
+    sourceLuma += sourceData[i] * .2126 + sourceData[i + 1] * .7152 + sourceData[i + 2] * .0722;
+    targetLuma += targetData[i] * .2126 + targetData[i + 1] * .7152 + targetData[i + 2] * .0722;
+  }
+  const count = sourceData.length / 4; sourceMean.forEach((_, i) => { sourceMean[i] /= count; targetMean[i] /= count; }); sourceLuma /= count; targetLuma /= count;
+  const gain = sourceMean.map((value, i) => Math.max(.6, Math.min(1.55, targetMean[i] / Math.max(1, value))));
+  const offset = targetMean.map((value, i) => Math.max(-32, Math.min(32, (value - sourceMean[i]) * .28)));
+  const temperature = Math.round(((targetMean[0] - targetMean[2]) - (sourceMean[0] - sourceMean[2])) / 3);
+  state.transform = { gain, offset, lumaDelta: (targetLuma - sourceLuma) / 255, temperature };
+  updateInsights(); renderResult();
+}
+
+function applyPixel(r, g, b) {
+  const { gain, offset } = state.transform; const intensity = state.intensity / 100;
+  const colorOnly = state.colorOnly;
+  const exposure = colorOnly ? 0 : state.exposure / 100;
+  const brightness = Math.pow(2, exposure);
+  let rr = r * (1 + (gain[0] - 1) * intensity) + offset[0] * intensity;
+  let gg = g * (1 + (gain[1] - 1) * intensity) + offset[1] * intensity;
+  let bb = b * (1 + (gain[2] - 1) * intensity) + offset[2] * intensity;
+  const luma = rr * .2126 + gg * .7152 + bb * .0722;
+  const chromaWeight = state.protectHighlights && luma > 226 ? .35 : state.protectShadows && luma < 28 ? .35 : 1;
+  rr = r + (rr - r) * chromaWeight; gg = g + (gg - g) * chromaWeight; bb = b + (bb - b) * chromaWeight;
+  rr *= brightness; gg *= brightness; bb *= brightness;
+  const saturation = 1 + state.saturation / 100;
+  const nextLuma = rr * .2126 + gg * .7152 + bb * .0722;
+  rr = nextLuma + (rr - nextLuma) * saturation; gg = nextLuma + (gg - nextLuma) * saturation; bb = nextLuma + (bb - nextLuma) * saturation;
+  if (state.protectSkin && rr > gg * 1.28 && gg > bb * 1.12) { rr = rr * .84 + r * .16; gg = gg * .9 + g * .1; bb = bb * .92 + b * .08; }
+  return [Math.max(0, Math.min(255, rr)), Math.max(0, Math.min(255, gg)), Math.max(0, Math.min(255, bb))];
+}
+
+function renderResult() {
+  const processWidth = 640; const processHeight = Math.max(1, Math.round(processWidth / (state.source.image.width / state.source.image.height)));
+  const sourceCanvas = document.createElement("canvas"); sourceCanvas.width = processWidth; sourceCanvas.height = processHeight; const sourceCtx = sourceCanvas.getContext("2d"); drawContained(sourceCtx, state.source.image, processWidth, processHeight);
+  const sourceData = sourceCtx.getImageData(0, 0, sourceCanvas.width, sourceCanvas.height); const processedCanvas = document.createElement("canvas"); processedCanvas.width = processWidth; processedCanvas.height = processHeight; const processedCtx = processedCanvas.getContext("2d");
+  const sourceDataArray = sourceData.data;
+  const processedData = processedCtx.createImageData(processWidth, processHeight);
+  for (let y = 0; y < processHeight; y += 1) for (let x = 0; x < processWidth; x += 1) { const si = (y * processWidth + x) * 4; const [r, g, b] = applyPixel(sourceDataArray[si], sourceDataArray[si + 1], sourceDataArray[si + 2]); processedData.data[si] = r; processedData.data[si + 1] = g; processedData.data[si + 2] = b; processedData.data[si + 3] = 255; }
+  processedCtx.putImageData(processedData, 0, 0);
+  const resultCanvas = canvases.result; const rect = resultCanvas.parentElement.getBoundingClientRect(); resultCanvas.width = Math.max(1, Math.round(rect.width * devicePixelRatio)); resultCanvas.height = Math.max(1, Math.round(rect.height * devicePixelRatio)); $("#resultSize").textContent = `预览 ${Math.round(rect.width)} × ${Math.round(rect.height)}`; const resultCtx = contexts.result; resultCtx.setTransform(1, 0, 0, 1, 0, 0); drawContained(resultCtx, processedCanvas, resultCanvas.width, resultCanvas.height); updateResultView(); pulseUpdated();
+}
+
+function updateResultView() {
+  const resultCanvas = canvases.result; const sourceCanvas = canvases.source; const stage = $("#resultStage"); const line = $("#splitLine");
+  stage.dataset.view = state.view; line.hidden = state.view !== "split";
+  if (state.view === "original") { resultCanvas.style.opacity = "0"; } else { resultCanvas.style.opacity = "1"; }
+  if (!stage.querySelector("#resultMirror")) { const mirror = document.createElement("canvas"); mirror.id = "resultMirror"; mirror.setAttribute("aria-hidden", "true"); mirror.style.cssText = "position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;opacity:0"; stage.appendChild(mirror); }
+  const mirror = $("#resultMirror"); const mirrorCtx = mirror.getContext("2d"); mirror.width = resultCanvas.width; mirror.height = resultCanvas.height; drawContained(mirrorCtx, state.source.image, mirror.width, mirror.height); mirror.style.opacity = state.view === "original" || state.view === "split" ? "1" : "0"; mirror.style.clipPath = state.view === "split" ? "inset(0 50% 0 0)" : "inset(0 0 0 0)"; line.style.display = state.view === "split" ? "block" : "none";
+}
+
+function pulseUpdated() { const badge = $("#processingBadge"); badge.classList.remove("visible"); requestAnimationFrame(() => badge.classList.add("visible")); clearTimeout(pulseUpdated.timer); pulseUpdated.timer = setTimeout(() => badge.classList.remove("visible"), 1100); }
+
+function updateInsights() {
+  const { lumaDelta, temperature } = state.transform; const luma = lumaDelta > .015 ? "中间调提亮" : lumaDelta < -.015 ? "中间调压暗" : "亮度基本一致"; $("#lumaMetric").textContent = luma; $("#tempMetric").textContent = `${temperature >= 0 ? "暖" : "冷"} ${Math.abs(Math.round(temperature))}`; $("#satMetric").textContent = state.saturation >= 0 ? `增加 ${state.saturation}%` : `降低 ${Math.abs(state.saturation)}%`; $("#lumaBar").style.width = `${Math.max(22, Math.min(90, 50 + lumaDelta * 100))}%`; $("#tempBar").style.width = `${Math.max(22, Math.min(90, 50 + temperature))}%`; $("#satBar").style.width = `${Math.max(22, Math.min(90, 48 + state.saturation))}%`; $("#insightFoot").textContent = state.protectHighlights ? "建议：保持高光保护，避免暖色溢出。" : "提示：当前未保护高光，建议检查亮部细节。"; const bars = $("#histogramBars"); bars.innerHTML = ""; for (let i = 0; i < 30; i += 1) { const bar = document.createElement("i"); bar.className = "bar"; bar.style.height = `${24 + Math.abs(Math.sin(i * .78 + state.intensity / 30)) * 58}%`; bars.appendChild(bar); } }
+
+function loadImage(side, file) { if (!file || !file.type.startsWith("image/")) return; const image = new Image(); image.onload = () => { state[side].image = image; state[side].name = file.name; drawSourceCanvas(side, image); updateMeta(side, image); if (side === "source") renderResult(); analyzePair(); setStatus(`${side === "source" ? "原图" : "目标图"} 已更新`); }; image.src = URL.createObjectURL(file); }
+
+function setStatus(message) { $("#statusText").textContent = message; }
+
+function exportCube() { const size = 33; const lines = ["TITLE \"AI追色 Demo LUT\"", `LUT_3D_SIZE ${size}`, "DOMAIN_MIN 0.0 0.0 0.0", "DOMAIN_MAX 1.0 1.0 1.0", ""]; for (let b = 0; b < size; b += 1) for (let g = 0; g < size; g += 1) for (let r = 0; r < size; r += 1) { const [rr, gg, bb] = applyPixel(r / (size - 1) * 255, g / (size - 1) * 255, b / (size - 1) * 255); lines.push(`${(rr / 255).toFixed(6)} ${(gg / 255).toFixed(6)} ${(bb / 255).toFixed(6)}`); } const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" }); const link = document.createElement("a"); link.href = URL.createObjectURL(blob); link.download = "ai追色_demo_33.cube"; link.click(); URL.revokeObjectURL(link.href); toast("已生成 33³ .cube LUT，可在 Photoshop 中加载"); }
+
+function toast(message) { const element = $("#toast"); element.textContent = message; element.classList.add("visible"); clearTimeout(toast.timer); toast.timer = setTimeout(() => element.classList.remove("visible"), 2600); }
+
+function reset() { state.source.image = makeSample(1000, 660, "source"); state.target.image = makeSample(1000, 660, "target"); state.source.name = "示例：原始照片"; state.target.name = "示例：电影暖色"; state.intensity = 82; state.exposure = 0; state.saturation = 6; state.protectSkin = true; state.protectHighlights = true; state.protectShadows = true; state.colorOnly = false; $("#intensity").value = 82; $("#exposure").value = 0; $("#saturation").value = 6; $("#protectSkin").checked = true; $("#protectHighlights").checked = true; $("#protectShadows").checked = true; $("#colorOnly").checked = false; drawSourceCanvas("source", state.source.image); drawSourceCanvas("target", state.target.image); updateMeta("source", state.source.image); updateMeta("target", state.target.image); analyzePair(); setStatus("示例已就绪"); }
+
+function setupUpload(side) { const input = $(`#${side}Input`); $(`[data-upload="${side}"]`).addEventListener("click", () => input.click()); input.addEventListener("change", () => loadImage(side, input.files[0])); const zone = $(`[data-drop-zone="${side}"]`); ["dragenter", "dragover"].forEach((eventName) => zone.addEventListener(eventName, (event) => { event.preventDefault(); zone.classList.add("is-dragging"); })); ["dragleave", "drop"].forEach((eventName) => zone.addEventListener(eventName, (event) => { event.preventDefault(); zone.classList.remove("is-dragging"); })); zone.addEventListener("drop", (event) => loadImage(side, event.dataTransfer.files[0])); }
+
+function wireControls() { $("#intensity").addEventListener("input", (event) => { state.intensity = Number(event.target.value); $("#intensityValue").textContent = `${state.intensity}%`; renderResult(); }); $("#exposure").addEventListener("input", (event) => { state.exposure = Number(event.target.value); $("#exposureValue").textContent = state.exposure > 0 ? `+${state.exposure}` : state.exposure; renderResult(); }); $("#saturation").addEventListener("input", (event) => { state.saturation = Number(event.target.value); $("#saturationValue").textContent = state.saturation > 0 ? `+${state.saturation}` : state.saturation; updateInsights(); renderResult(); }); ["protectSkin", "protectHighlights", "protectShadows", "colorOnly"].forEach((id) => $(`#${id}`).addEventListener("change", (event) => { state[id] = event.target.checked; updateInsights(); renderResult(); })); document.querySelectorAll("[data-view]").forEach((button) => button.addEventListener("click", () => { state.view = button.dataset.view; document.querySelectorAll("[data-view]").forEach((item) => item.classList.toggle("active", item === button)); updateResultView(); })); $("#exportButton").addEventListener("click", exportCube); $("#resetButton").addEventListener("click", reset); }
+
+setupUpload("source"); setupUpload("target"); wireControls(); window.addEventListener("resize", () => { if (state.source.image) { drawSourceCanvas("source", state.source.image); drawSourceCanvas("target", state.target.image); renderResult(); } }); reset();
