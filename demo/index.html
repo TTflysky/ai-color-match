@@ -18,6 +18,7 @@
         </a>
         <div class="top-actions">
           <button class="icon-button" id="resetButton" type="button" title="恢复示例状态" aria-label="恢复示例状态">↺</button>
+          <button class="secondary-button" id="exportImageButton" type="button"><span aria-hidden="true">⇧</span> 导出图片</button>
           <button class="primary-button" id="exportButton" type="button"><span aria-hidden="true">⇩</span> 导出 LUT</button>
         </div>
       </header>
@@ -96,11 +97,13 @@
               <label class="switch-row"><span><span class="swatch highlight"></span>高光保护</span><input id="protectHighlights" type="checkbox" checked /><span class="switch-ui"></span></label>
               <label class="switch-row"><span><span class="swatch shadow"></span>阴影保护</span><input id="protectShadows" type="checkbox" checked /><span class="switch-ui"></span></label>
               <label class="switch-row"><span><span class="swatch neutral"></span>仅处理颜色</span><input id="colorOnly" type="checkbox" /><span class="switch-ui"></span></label>
+              <label class="switch-row"><span><span class="swatch assist"></span>AI辅助保护</span><input id="smartAssist" type="checkbox" checked /><span class="switch-ui"></span></label>
             </div>
           </div>
 
           <aside class="insight-panel">
             <div class="panel-heading"><div><p class="eyebrow">ANALYSIS</p><h2>颜色分析</h2></div><span class="analysis-badge">MVP</span></div>
+            <div class="ai-assist-card" id="aiAssistCard"><div class="ai-assist-icon" aria-hidden="true">✦</div><div><strong id="aiModeTitle">AI辅助：安全风格提取</strong><p id="aiModeText">检测到两张照片内容不同，已保留原图明暗关系。</p></div></div>
             <div class="metric-list">
               <div class="metric"><span>亮度关系</span><strong id="lumaMetric">中间调提亮</strong><span class="metric-bar"><i id="lumaBar"></i></span></div>
               <div class="metric"><span>色温偏移</span><strong id="tempMetric">暖 +18</strong><span class="metric-bar"><i id="tempBar"></i></span></div>

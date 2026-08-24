@@ -11,6 +11,8 @@ const state = {
   protectHighlights: true,
   protectShadows: true,
   colorOnly: false,
+  smartAssist: true,
+  pairCompatible: false,
   splitPosition: 50,
   renderQueued: false,
   transform: { gain: [1.06, 0.94, 0.82], offset: [7, 4, 2], lumaDelta: 0.04, temperature: 18, curves: null },
@@ -90,12 +92,13 @@ function imageToData(image, width = 96, height = 64) {
 
 function analyzePair() {
   const sourceData = imageToData(state.source.image); const targetData = imageToData(state.target.image);
-  const sourceMean = [0, 0, 0]; const targetMean = [0, 0, 0]; let sourceLuma = 0; let targetLuma = 0;
+  const sourceMean = [0, 0, 0]; const targetMean = [0, 0, 0]; let sourceLuma = 0; let targetLuma = 0; const sourceLumas = []; const targetLumas = [];
   for (let i = 0; i < sourceData.length; i += 4) {
     sourceMean[0] += sourceData[i]; sourceMean[1] += sourceData[i + 1]; sourceMean[2] += sourceData[i + 2];
     targetMean[0] += targetData[i]; targetMean[1] += targetData[i + 1]; targetMean[2] += targetData[i + 2];
-    sourceLuma += sourceData[i] * .2126 + sourceData[i + 1] * .7152 + sourceData[i + 2] * .0722;
-    targetLuma += targetData[i] * .2126 + targetData[i + 1] * .7152 + targetData[i + 2] * .0722;
+    const sourcePixelLuma = sourceData[i] * .2126 + sourceData[i + 1] * .7152 + sourceData[i + 2] * .0722;
+    const targetPixelLuma = targetData[i] * .2126 + targetData[i + 1] * .7152 + targetData[i + 2] * .0722;
+    sourceLuma += sourcePixelLuma; targetLuma += targetPixelLuma; sourceLumas.push(sourcePixelLuma); targetLumas.push(targetPixelLuma);
   }
   const count = sourceData.length / 4; sourceMean.forEach((_, i) => { sourceMean[i] /= count; targetMean[i] /= count; }); sourceLuma /= count; targetLuma /= count;
   const gain = sourceMean.map((value, i) => Math.max(.6, Math.min(1.55, targetMean[i] / Math.max(1, value))));
@@ -111,7 +114,15 @@ function analyzePair() {
     for (let index = 1; index < values.length; index += 1) if (!sums[index].count) values[index] = values[index - 1];
     return [0, ...values, 255];
   });
-  state.transform = { gain, offset, lumaDelta: (targetLuma - sourceLuma) / 255, temperature, curves };
+  const sourceVariance = sourceLumas.reduce((sum, value) => sum + (value - sourceLuma / count) ** 2, 0);
+  const targetVariance = targetLumas.reduce((sum, value) => sum + (value - targetLuma / count) ** 2, 0);
+  const covariance = sourceLumas.reduce((sum, value, index) => sum + (value - sourceLuma / count) * (targetLumas[index] - targetLuma / count), 0);
+  const correlation = covariance / Math.sqrt(Math.max(1, sourceVariance * targetVariance));
+  const aspectSimilarity = Math.min(state.source.image.width / state.source.image.height, state.target.image.width / state.target.image.height) / Math.max(state.source.image.width / state.source.image.height, state.target.image.width / state.target.image.height);
+  state.pairCompatible = correlation > .62 && aspectSimilarity > .82;
+  const targetChroma = targetMean.map((value, index) => value / Math.max(1, targetLuma / count));
+  state.transform = { gain, offset, lumaDelta: (targetLuma - sourceLuma) / 255, temperature, curves, correlation, targetChroma };
+  updateAssistUI();
   updateInsights(); renderResult();
 }
 
@@ -127,12 +138,16 @@ function applyPixel(r, g, b) {
   const exposure = colorOnly ? 0 : state.exposure / 100;
   const brightness = Math.pow(2, exposure);
   const curve = state.transform.curves;
-  const mapped = curve ? [curveSample(curve[0], r), curveSample(curve[1], g), curveSample(curve[2], b)] : [r * gain[0] + offset[0], g * gain[1] + offset[1], b * gain[2] + offset[2]];
+  const useSafeStyle = state.smartAssist && !state.pairCompatible;
+  const luma = r * .2126 + g * .7152 + b * .0722;
+  const safeTarget = state.transform.targetChroma || [1, 1, 1];
+  const safeMapped = [r * (.76 + safeTarget[0] * .24), g * (.76 + safeTarget[1] * .24), b * (.76 + safeTarget[2] * .24)];
+  const mapped = useSafeStyle ? safeMapped : curve ? [curveSample(curve[0], r), curveSample(curve[1], g), curveSample(curve[2], b)] : [r * gain[0] + offset[0], g * gain[1] + offset[1], b * gain[2] + offset[2]];
   let rr = r + (mapped[0] - r) * intensity;
   let gg = g + (mapped[1] - g) * intensity;
   let bb = b + (mapped[2] - b) * intensity;
-  const luma = rr * .2126 + gg * .7152 + bb * .0722;
-  const chromaWeight = state.protectHighlights && luma > 226 ? .35 : state.protectShadows && luma < 28 ? .35 : 1;
+  const mappedLuma = rr * .2126 + gg * .7152 + bb * .0722;
+  const chromaWeight = state.protectHighlights && mappedLuma > 226 ? .22 : state.protectShadows && mappedLuma < 28 ? .25 : 1;
   rr = r + (rr - r) * chromaWeight; gg = g + (gg - g) * chromaWeight; bb = b + (bb - b) * chromaWeight;
   rr *= brightness; gg *= brightness; bb *= brightness;
   const saturation = 1 + state.saturation / 100;
@@ -140,6 +155,15 @@ function applyPixel(r, g, b) {
   rr = nextLuma + (rr - nextLuma) * saturation; gg = nextLuma + (gg - nextLuma) * saturation; bb = nextLuma + (bb - nextLuma) * saturation;
   if (state.protectSkin && rr > gg * 1.28 && gg > bb * 1.12) { rr = rr * .84 + r * .16; gg = gg * .9 + g * .1; bb = bb * .92 + b * .08; }
   return [Math.max(0, Math.min(255, rr)), Math.max(0, Math.min(255, gg)), Math.max(0, Math.min(255, bb))];
+}
+
+function updateAssistUI() {
+  const card = $("#aiAssistCard"); const title = $("#aiModeTitle"); const text = $("#aiModeText");
+  const safe = state.smartAssist && !state.pairCompatible;
+  card.classList.toggle("is-pair", !safe);
+  title.textContent = safe ? "AI辅助：安全风格提取" : "AI辅助：配对追色";
+  text.textContent = safe ? "两张照片内容差异较大，保留原图明暗与结构，只注入目标色彩倾向。" : "检测到两张照片结构相近，可以使用更精确的颜色对应关系。";
+  $("#statusText").textContent = safe ? "已启用安全模式" : "已识别为配对图片";
 }
 
 function renderResult() {
@@ -187,18 +211,26 @@ function pulseUpdated() { const badge = $("#processingBadge"); badge.classList.r
 function updateInsights() {
   const { lumaDelta, temperature } = state.transform; const luma = lumaDelta > .015 ? "中间调提亮" : lumaDelta < -.015 ? "中间调压暗" : "亮度基本一致"; $("#lumaMetric").textContent = luma; $("#tempMetric").textContent = `${temperature >= 0 ? "暖" : "冷"} ${Math.abs(Math.round(temperature))}`; $("#satMetric").textContent = state.saturation >= 0 ? `增加 ${state.saturation}%` : `降低 ${Math.abs(state.saturation)}%`; $("#lumaBar").style.width = `${Math.max(22, Math.min(90, 50 + lumaDelta * 100))}%`; $("#tempBar").style.width = `${Math.max(22, Math.min(90, 50 + temperature))}%`; $("#satBar").style.width = `${Math.max(22, Math.min(90, 48 + state.saturation))}%`; $("#insightFoot").textContent = state.protectHighlights ? "建议：保持高光保护，避免暖色溢出。" : "提示：当前未保护高光，建议检查亮部细节。"; const bars = $("#histogramBars"); bars.innerHTML = ""; for (let i = 0; i < 30; i += 1) { const bar = document.createElement("i"); bar.className = "bar"; bar.style.height = `${24 + Math.abs(Math.sin(i * .78 + state.intensity / 30)) * 58}%`; bars.appendChild(bar); } }
 
-function loadImage(side, file) { if (!file || !file.type.startsWith("image/")) return; const image = new Image(); image.onload = () => { state[side].image = image; state[side].name = file.name; drawSourceCanvas(side, image); updateMeta(side, image); if (side === "source") renderResult(); analyzePair(); setStatus(`${side === "source" ? "原图" : "目标图"} 已更新`); }; image.src = URL.createObjectURL(file); }
+function loadImage(side, file) { if (!file || !file.type.startsWith("image/")) return; const image = new Image(); image.onload = () => { state[side].image = image; state[side].name = file.name; drawSourceCanvas(side, image); updateMeta(side, image); if (side === "source") renderResult(); analyzePair(); setStatus(state.smartAssist && !state.pairCompatible ? "已启用安全模式" : `${side === "source" ? "原图" : "目标图"} 已更新`); }; image.src = URL.createObjectURL(file); }
 
 function setStatus(message) { $("#statusText").textContent = message; }
 
 function exportCube() { const size = 33; const lines = ["TITLE \"AI追色 Demo LUT\"", `LUT_3D_SIZE ${size}`, "DOMAIN_MIN 0.0 0.0 0.0", "DOMAIN_MAX 1.0 1.0 1.0", ""]; for (let b = 0; b < size; b += 1) for (let g = 0; g < size; g += 1) for (let r = 0; r < size; r += 1) { const [rr, gg, bb] = applyPixel(r / (size - 1) * 255, g / (size - 1) * 255, b / (size - 1) * 255); lines.push(`${(rr / 255).toFixed(6)} ${(gg / 255).toFixed(6)} ${(bb / 255).toFixed(6)}`); } const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" }); const link = document.createElement("a"); link.href = URL.createObjectURL(blob); link.download = "ai追色_demo_33.cube"; link.click(); URL.revokeObjectURL(link.href); toast("已生成 33³ .cube LUT，可在 Photoshop 中加载"); }
 
+function exportImage() {
+  const width = state.source.image.naturalWidth || state.source.image.width; const height = state.source.image.naturalHeight || state.source.image.height;
+  const canvas = document.createElement("canvas"); canvas.width = width; canvas.height = height; const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const source = document.createElement("canvas"); source.width = width; source.height = height; const sourceCtx = source.getContext("2d", { willReadFrequently: true }); sourceCtx.drawImage(state.source.image, 0, 0, width, height);
+  const pixels = sourceCtx.getImageData(0, 0, width, height); for (let index = 0; index < pixels.data.length; index += 4) { const [r, g, b] = applyPixel(pixels.data[index], pixels.data[index + 1], pixels.data[index + 2]); pixels.data[index] = r; pixels.data[index + 1] = g; pixels.data[index + 2] = b; }
+  ctx.putImageData(pixels, 0, 0); canvas.toBlob((blob) => { const link = document.createElement("a"); link.href = URL.createObjectURL(blob); link.download = `ai追色_${state.source.name.replace(/\.[^.]+$/, "") || "结果"}.png`; link.click(); URL.revokeObjectURL(link.href); toast("已导出追色结果 PNG"); }, "image/png");
+}
+
 function toast(message) { const element = $("#toast"); element.textContent = message; element.classList.add("visible"); clearTimeout(toast.timer); toast.timer = setTimeout(() => element.classList.remove("visible"), 2600); }
 
-function reset() { state.source.image = makeSample(1000, 660, "source"); state.target.image = makeSample(1000, 660, "target"); state.source.name = "示例：原始照片"; state.target.name = "示例：电影暖色"; state.intensity = 82; state.exposure = 0; state.saturation = 6; state.protectSkin = true; state.protectHighlights = true; state.protectShadows = true; state.colorOnly = false; $("#intensity").value = 82; $("#exposure").value = 0; $("#saturation").value = 6; $("#protectSkin").checked = true; $("#protectHighlights").checked = true; $("#protectShadows").checked = true; $("#colorOnly").checked = false; drawSourceCanvas("source", state.source.image); drawSourceCanvas("target", state.target.image); updateMeta("source", state.source.image); updateMeta("target", state.target.image); analyzePair(); setStatus("示例已就绪"); }
+function reset() { state.source.image = makeSample(1000, 660, "source"); state.target.image = makeSample(1000, 660, "target"); state.source.name = "示例：原始照片"; state.target.name = "示例：电影暖色"; state.intensity = 58; state.exposure = 0; state.saturation = 4; state.protectSkin = true; state.protectHighlights = true; state.protectShadows = true; state.colorOnly = false; state.smartAssist = true; $("#intensity").value = 58; $("#exposure").value = 0; $("#saturation").value = 4; $("#protectSkin").checked = true; $("#protectHighlights").checked = true; $("#protectShadows").checked = true; $("#colorOnly").checked = false; $("#smartAssist").checked = true; drawSourceCanvas("source", state.source.image); drawSourceCanvas("target", state.target.image); updateMeta("source", state.source.image); updateMeta("target", state.target.image); analyzePair(); setStatus(state.smartAssist && !state.pairCompatible ? "已启用安全模式" : "示例已就绪"); }
 
 function setupUpload(side) { const input = $(`#${side}Input`); $(`[data-upload="${side}"]`).addEventListener("click", () => input.click()); input.addEventListener("change", () => loadImage(side, input.files[0])); const zone = $(`[data-drop-zone="${side}"]`); ["dragenter", "dragover"].forEach((eventName) => zone.addEventListener(eventName, (event) => { event.preventDefault(); zone.classList.add("is-dragging"); })); ["dragleave", "drop"].forEach((eventName) => zone.addEventListener(eventName, (event) => { event.preventDefault(); zone.classList.remove("is-dragging"); })); zone.addEventListener("drop", (event) => loadImage(side, event.dataTransfer.files[0])); }
 
-function wireControls() { $("#intensity").addEventListener("input", (event) => { state.intensity = Number(event.target.value); $("#intensityValue").textContent = `${state.intensity}%`; scheduleRender(); }); $("#exposure").addEventListener("input", (event) => { state.exposure = Number(event.target.value); $("#exposureValue").textContent = state.exposure > 0 ? `+${state.exposure}` : state.exposure; scheduleRender(); }); $("#saturation").addEventListener("input", (event) => { state.saturation = Number(event.target.value); $("#saturationValue").textContent = state.saturation > 0 ? `+${state.saturation}` : state.saturation; updateInsights(); scheduleRender(); }); ["protectSkin", "protectHighlights", "protectShadows", "colorOnly"].forEach((id) => $(`#${id}`).addEventListener("change", (event) => { state[id] = event.target.checked; updateInsights(); scheduleRender(); })); document.querySelectorAll("[data-view]").forEach((button) => button.addEventListener("click", () => { state.view = button.dataset.view; document.querySelectorAll("[data-view]").forEach((item) => item.classList.toggle("active", item === button)); updateResultView(); })); $("#exportButton").addEventListener("click", exportCube); $("#resetButton").addEventListener("click", reset); }
+function wireControls() { $("#intensity").addEventListener("input", (event) => { state.intensity = Number(event.target.value); $("#intensityValue").textContent = `${state.intensity}%`; scheduleRender(); }); $("#exposure").addEventListener("input", (event) => { state.exposure = Number(event.target.value); $("#exposureValue").textContent = state.exposure > 0 ? `+${state.exposure}` : state.exposure; scheduleRender(); }); $("#saturation").addEventListener("input", (event) => { state.saturation = Number(event.target.value); $("#saturationValue").textContent = state.saturation > 0 ? `+${state.saturation}` : state.saturation; updateInsights(); scheduleRender(); }); ["protectSkin", "protectHighlights", "protectShadows", "colorOnly", "smartAssist"].forEach((id) => $(`#${id}`).addEventListener("change", (event) => { state[id] = event.target.checked; updateAssistUI(); updateInsights(); scheduleRender(); })); document.querySelectorAll("[data-view]").forEach((button) => button.addEventListener("click", () => { state.view = button.dataset.view; document.querySelectorAll("[data-view]").forEach((item) => item.classList.toggle("active", item === button)); updateResultView(); })); $("#exportButton").addEventListener("click", exportCube); $("#exportImageButton").addEventListener("click", exportImage); $("#resetButton").addEventListener("click", reset); }
 
 setupUpload("source"); setupUpload("target"); wireControls(); setupSplitDrag(); window.addEventListener("resize", () => { if (state.source.image) { drawSourceCanvas("source", state.source.image); drawSourceCanvas("target", state.target.image); scheduleRender(); } }); reset();
