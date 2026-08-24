@@ -84,13 +84,13 @@
           <div class="controls-panel">
             <div class="panel-heading"><div><p class="eyebrow">TUNING</p><h2>追色参数</h2></div><span class="panel-note">实时预览</span></div>
             <div class="control-row featured-control">
-              <div class="control-label"><span>追色强度</span><output id="intensityValue">82%</output></div>
-              <input id="intensity" type="range" min="0" max="100" value="82" />
+                          <div class="control-label"><span>追色强度</span><output id="intensityValue">38%</output></div>
+                          <input id="intensity" type="range" min="0" max="100" value="38" />
               <div class="range-scale"><span>原图</span><span>目标风格</span></div>
             </div>
             <div class="control-grid">
               <label class="control-row"><span class="control-label"><span>明暗影响</span><output id="exposureValue">0</output></span><input id="exposure" type="range" min="-20" max="20" value="0" /></label>
-              <label class="control-row"><span class="control-label"><span>饱和度</span><output id="saturationValue">+6</output></span><input id="saturation" type="range" min="-30" max="30" value="6" /></label>
+                          <label class="control-row"><span class="control-label"><span>饱和度</span><output id="saturationValue">+4</output></span><input id="saturation" type="range" min="-30" max="30" value="4" /></label>
             </div>
             <div class="divider"></div>
             <div class="switch-grid">
@@ -104,7 +104,7 @@
 
           <aside class="insight-panel">
             <div class="panel-heading"><div><p class="eyebrow">ANALYSIS</p><h2>颜色分析</h2></div><span class="analysis-badge">MVP</span></div>
-            <div class="ai-assist-card" id="aiAssistCard"><div class="ai-assist-icon" aria-hidden="true">✦</div><div><strong id="aiModeTitle">AI辅助：安全风格提取</strong><p id="aiModeText">检测到两张照片内容不同，已保留原图明暗关系。</p></div></div>
+                         <div class="ai-assist-card" id="aiAssistCard"><div class="ai-assist-icon" aria-hidden="true">✦</div><div><strong id="aiModeTitle">AI辅助：安全风格提取</strong><p id="aiModeText">目标图仅提供风格参考，保留原图明暗、结构与高光细节。</p></div></div>
             <div class="metric-list">
               <div class="metric"><span>亮度关系</span><strong id="lumaMetric">中间调提亮</strong><span class="metric-bar"><i id="lumaBar"></i></span></div>
               <div class="metric"><span>色温偏移</span><strong id="tempMetric">暖 +18</strong><span class="metric-bar"><i id="tempBar"></i></span></div>
