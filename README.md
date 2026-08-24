@@ -15,3 +15,13 @@
 - 生成 33³ `.cube` LUT
 
 Demo 使用浏览器本地 Canvas 处理图片，不上传图片。它用于验证交互和算法闭环，不代表最终的专业级 3D LUT 拟合质量。
+
+## Windows Demo 封装
+
+安装依赖后运行：
+
+```powershell
+npm.cmd run pack:win
+```
+
+便携版输出到 `release/`，解压后双击 `electron.exe` 即可启动，不需要安装程序。当前封装仍使用浏览器 Canvas 的 MVP 追色算法，正式版需要把颜色拟合核心升级为专业 3D LUT 和 Lightroom Profile 导出。
