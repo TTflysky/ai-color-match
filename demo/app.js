@@ -4,7 +4,7 @@ const state = {
   source: { image: null, name: "示例：原始照片" },
   target: { image: null, name: "示例：电影暖色" },
   view: "result",
-  intensity: 82,
+  intensity: 38,
   exposure: 0,
   saturation: 6,
   protectSkin: true,
@@ -114,13 +114,14 @@ function analyzePair() {
     for (let index = 1; index < values.length; index += 1) if (!sums[index].count) values[index] = values[index - 1];
     return [0, ...values, 255];
   });
-  const sourceVariance = sourceLumas.reduce((sum, value) => sum + (value - sourceLuma / count) ** 2, 0);
-  const targetVariance = targetLumas.reduce((sum, value) => sum + (value - targetLuma / count) ** 2, 0);
-  const covariance = sourceLumas.reduce((sum, value, index) => sum + (value - sourceLuma / count) * (targetLumas[index] - targetLuma / count), 0);
+  const sourceVariance = sourceLumas.reduce((sum, value) => sum + (value - sourceLuma) ** 2, 0);
+  const targetVariance = targetLumas.reduce((sum, value) => sum + (value - targetLuma) ** 2, 0);
+  const covariance = sourceLumas.reduce((sum, value, index) => sum + (value - sourceLuma) * (targetLumas[index] - targetLuma), 0);
   const correlation = covariance / Math.sqrt(Math.max(1, sourceVariance * targetVariance));
   const aspectSimilarity = Math.min(state.source.image.width / state.source.image.height, state.target.image.width / state.target.image.height) / Math.max(state.source.image.width / state.source.image.height, state.target.image.width / state.target.image.height);
-  state.pairCompatible = correlation > .62 && aspectSimilarity > .82;
-  const targetChroma = targetMean.map((value, index) => value / Math.max(1, targetLuma / count));
+  // Style transfer is the default. Pixel curves remain available for analysis only.
+  state.pairCompatible = false;
+  const targetChroma = targetMean.map((value) => Math.max(.82, Math.min(1.18, value / Math.max(1, targetLuma))));
   state.transform = { gain, offset, lumaDelta: (targetLuma - sourceLuma) / 255, temperature, curves, correlation, targetChroma };
   updateAssistUI();
   updateInsights(); renderResult();
@@ -137,37 +138,45 @@ function applyPixel(r, g, b) {
   const colorOnly = state.colorOnly;
   const exposure = colorOnly ? 0 : state.exposure / 100;
   const brightness = Math.pow(2, exposure);
-  const curve = state.transform.curves;
-  const useSafeStyle = state.smartAssist && !state.pairCompatible;
   const luma = r * .2126 + g * .7152 + b * .0722;
   const safeTarget = state.transform.targetChroma || [1, 1, 1];
-  const safeMapped = [r * (.76 + safeTarget[0] * .24), g * (.76 + safeTarget[1] * .24), b * (.76 + safeTarget[2] * .24)];
-  const mapped = useSafeStyle ? safeMapped : curve ? [curveSample(curve[0], r), curveSample(curve[1], g), curveSample(curve[2], b)] : [r * gain[0] + offset[0], g * gain[1] + offset[1], b * gain[2] + offset[2]];
+  const sourceLuma = Math.max(1, luma);
+  const sourceChroma = [r / sourceLuma, g / sourceLuma, b / sourceLuma];
+  const styleStrength = .34;
+  const safeMapped = [
+    sourceLuma * (sourceChroma[0] * (1 - styleStrength) + safeTarget[0] * styleStrength),
+    sourceLuma * (sourceChroma[1] * (1 - styleStrength) + safeTarget[1] * styleStrength),
+    sourceLuma * (sourceChroma[2] * (1 - styleStrength) + safeTarget[2] * styleStrength),
+  ];
+  const mapped = safeMapped;
   let rr = r + (mapped[0] - r) * intensity;
   let gg = g + (mapped[1] - g) * intensity;
   let bb = b + (mapped[2] - b) * intensity;
   const mappedLuma = rr * .2126 + gg * .7152 + bb * .0722;
-  const chromaWeight = state.protectHighlights && mappedLuma > 226 ? .22 : state.protectShadows && mappedLuma < 28 ? .25 : 1;
+  const chromaWeight = state.protectHighlights && mappedLuma > 220 ? .08 : state.protectShadows && mappedLuma < 30 ? .12 : 1;
   rr = r + (rr - r) * chromaWeight; gg = g + (gg - g) * chromaWeight; bb = b + (bb - b) * chromaWeight;
   rr *= brightness; gg *= brightness; bb *= brightness;
   const saturation = 1 + state.saturation / 100;
   const nextLuma = rr * .2126 + gg * .7152 + bb * .0722;
   rr = nextLuma + (rr - nextLuma) * saturation; gg = nextLuma + (gg - nextLuma) * saturation; bb = nextLuma + (bb - nextLuma) * saturation;
+  rr = r + Math.max(-42, Math.min(42, rr - r));
+  gg = g + Math.max(-42, Math.min(42, gg - g));
+  bb = b + Math.max(-42, Math.min(42, bb - b));
   if (state.protectSkin && rr > gg * 1.28 && gg > bb * 1.12) { rr = rr * .84 + r * .16; gg = gg * .9 + g * .1; bb = bb * .92 + b * .08; }
   return [Math.max(0, Math.min(255, rr)), Math.max(0, Math.min(255, gg)), Math.max(0, Math.min(255, bb))];
 }
 
 function updateAssistUI() {
   const card = $("#aiAssistCard"); const title = $("#aiModeTitle"); const text = $("#aiModeText");
-  const safe = state.smartAssist && !state.pairCompatible;
+  const safe = true;
   card.classList.toggle("is-pair", !safe);
-  title.textContent = safe ? "AI辅助：安全风格提取" : "AI辅助：配对追色";
-  text.textContent = safe ? "两张照片内容差异较大，保留原图明暗与结构，只注入目标色彩倾向。" : "检测到两张照片结构相近，可以使用更精确的颜色对应关系。";
-  $("#statusText").textContent = safe ? "已启用安全模式" : "已识别为配对图片";
+  title.textContent = "AI辅助：安全风格提取";
+  text.textContent = "目标图仅提供色温、色相和饱和度参考，保留原图明暗、结构与高光细节。已禁用逐像素映射。";
+  $("#statusText").textContent = "已启用安全风格模式";
 }
 
 function renderResult() {
-  const processWidth = 320; const processHeight = Math.max(1, Math.round(processWidth / (state.source.image.width / state.source.image.height)));
+  const processWidth = Math.min(900, Math.max(480, Math.round((canvases.result.parentElement.getBoundingClientRect().width || 640) * devicePixelRatio))); const processHeight = Math.max(1, Math.round(processWidth / (state.source.image.width / state.source.image.height)));
   const sourceCanvas = document.createElement("canvas"); sourceCanvas.width = processWidth; sourceCanvas.height = processHeight; const sourceCtx = sourceCanvas.getContext("2d"); drawContained(sourceCtx, state.source.image, processWidth, processHeight);
   const sourceData = sourceCtx.getImageData(0, 0, sourceCanvas.width, sourceCanvas.height); const processedCanvas = document.createElement("canvas"); processedCanvas.width = processWidth; processedCanvas.height = processHeight; const processedCtx = processedCanvas.getContext("2d");
   const sourceDataArray = sourceData.data;
@@ -227,7 +236,7 @@ function exportImage() {
 
 function toast(message) { const element = $("#toast"); element.textContent = message; element.classList.add("visible"); clearTimeout(toast.timer); toast.timer = setTimeout(() => element.classList.remove("visible"), 2600); }
 
-function reset() { state.source.image = makeSample(1000, 660, "source"); state.target.image = makeSample(1000, 660, "target"); state.source.name = "示例：原始照片"; state.target.name = "示例：电影暖色"; state.intensity = 58; state.exposure = 0; state.saturation = 4; state.protectSkin = true; state.protectHighlights = true; state.protectShadows = true; state.colorOnly = false; state.smartAssist = true; $("#intensity").value = 58; $("#exposure").value = 0; $("#saturation").value = 4; $("#protectSkin").checked = true; $("#protectHighlights").checked = true; $("#protectShadows").checked = true; $("#colorOnly").checked = false; $("#smartAssist").checked = true; drawSourceCanvas("source", state.source.image); drawSourceCanvas("target", state.target.image); updateMeta("source", state.source.image); updateMeta("target", state.target.image); analyzePair(); setStatus(state.smartAssist && !state.pairCompatible ? "已启用安全模式" : "示例已就绪"); }
+function reset() { state.source.image = makeSample(1000, 660, "source"); state.target.image = makeSample(1000, 660, "target"); state.source.name = "示例：原始照片"; state.target.name = "示例：电影暖色"; state.intensity = 38; state.exposure = 0; state.saturation = 4; state.protectSkin = true; state.protectHighlights = true; state.protectShadows = true; state.colorOnly = false; state.smartAssist = true; $("#intensity").value = 38; $("#exposure").value = 0; $("#saturation").value = 4; $("#protectSkin").checked = true; $("#protectHighlights").checked = true; $("#protectShadows").checked = true; $("#colorOnly").checked = false; $("#smartAssist").checked = true; drawSourceCanvas("source", state.source.image); drawSourceCanvas("target", state.target.image); updateMeta("source", state.source.image); updateMeta("target", state.target.image); analyzePair(); setStatus("已启用安全风格模式"); }
 
 function setupUpload(side) { const input = $(`#${side}Input`); $(`[data-upload="${side}"]`).addEventListener("click", () => input.click()); input.addEventListener("change", () => loadImage(side, input.files[0])); const zone = $(`[data-drop-zone="${side}"]`); ["dragenter", "dragover"].forEach((eventName) => zone.addEventListener(eventName, (event) => { event.preventDefault(); zone.classList.add("is-dragging"); })); ["dragleave", "drop"].forEach((eventName) => zone.addEventListener(eventName, (event) => { event.preventDefault(); zone.classList.remove("is-dragging"); })); zone.addEventListener("drop", (event) => loadImage(side, event.dataTransfer.files[0])); }
 
